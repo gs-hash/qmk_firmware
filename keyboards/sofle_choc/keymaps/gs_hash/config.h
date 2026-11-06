@@ -26,6 +26,7 @@
 
 #define RGB_MATRIX_SLEEP       // turn off effects when suspended
 #define RGB_MATRIX_TIMEOUT 30000 // turn off RGB after 30 seconds of inactivity
+#define SPLIT_LAYER_STATE_ENABLE // synchronize lighting layer between halves
 #define SPLIT_ACTIVITY_ENABLE   // synchronize inactivity timeout between halves
 #define SPLIT_TRANSPORT_MIRROR // If LED_MATRIX_KEYPRESSES or LED_MATRIX_KEYRELEASES is enabled, you also will want to enable SPLIT_TRANSPORT_MIRROR
 // --- RGB MATRIX ---
@@ -42,7 +43,9 @@
 #define COMBO_TERM 60
 #define COMBO_SHOULD_TRIGGER
 
-// Keep solid color and two static effects; disable animations inherited from keyboard.json.
+// Keep only solid color; layer maps supply all LED colors.
+#undef ENABLE_RGB_MATRIX_ALPHAS_MODS
+#undef ENABLE_RGB_MATRIX_GRADIENT_LEFT_RIGHT
 #undef ENABLE_RGB_MATRIX_GRADIENT_UP_DOWN
 #undef ENABLE_RGB_MATRIX_BREATHING
 #undef ENABLE_RGB_MATRIX_BAND_SAT

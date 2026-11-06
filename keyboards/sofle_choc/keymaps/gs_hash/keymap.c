@@ -29,6 +29,8 @@ enum layers {
     _FN1 = 3
 };
 
+#include "rgb_layers.h"
+
 enum combos {
     JK_ESC,
 };
@@ -126,7 +128,7 @@ const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
  * |------+------+------+------+------+------|                    |------+------+------+------+------+------|
  * |      |      |      |      |      |      |-------.    ,-------| Prev | Next |      |      |      |      |
  * |------+------+------+------+------+------|  N/A  |    |  N/A  |------+------+------+------+------+------|
- * |  CW  |      |      |      |      |      |-------|    |-------| RGB  | Mode | Bri+ | Bri- |      |      |
+ * |  CW  |      |      |      |      |      |-------|    |-------| RGB  |      | Bri+ | Bri- |      |      |
  * `-----------------------------------------/       /     \      \-----------------------------------------'
  *            |      |      |      |      | /       /       \      \  |      | FN1  |      |      |
  *            |      |      |      |      |/       /         \      \ |      |toggle|      |      |
@@ -136,7 +138,7 @@ const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
       KC_F1,     KC_F2,     KC_F3,      KC_F4,      KC_F5,      KC_F6,                             KC_F7,       KC_F8,       KC_F9,     KC_F10,        KC_F11,     KC_F12,
     _______,   _______,   _______,    _______,    _______,    _______,                           KC_MUTE,     KC_VOLD,     KC_VOLU,    _______,       _______,    _______,
     _______,   _______,   _______,    _______,    _______,    _______,                           KC_MPRV,     KC_MNXT,     _______,    _______,       _______,    _______,
-    _______,   _______,   _______,    _______,    _______,    _______,   KC_NO,           KC_NO, QK_RGB_MATRIX_TOGGLE, QK_RGB_MATRIX_MODE_NEXT, QK_RGB_MATRIX_VALUE_UP, QK_RGB_MATRIX_VALUE_DOWN, _______, _______,
+    _______,   _______,   _______,    _______,    _______,    _______,   KC_NO,           KC_NO, QK_RGB_MATRIX_TOGGLE, KC_NO, QK_RGB_MATRIX_VALUE_UP, QK_RGB_MATRIX_VALUE_DOWN, _______, _______,
                           _______,    _______,    _______,     _______,  _______,        _______, _______,     _______,     _______,    _______
 )
 };
@@ -149,3 +151,42 @@ const uint16_t PROGMEM encoder_map[][NUM_ENCODERS][NUM_DIRECTIONS] = {
     [_FN1]  = { ENCODER_CCW_CW(KC_TRNS, KC_TRNS), ENCODER_CCW_CW(KC_TRNS, KC_TRNS) },
 };
 #endif
+
+// Ignore any effect previously stored in EEPROM, without writing on every boot.
+void keyboard_post_init_user(void) {
+    rgb_matrix_mode_noeeprom(RGB_MATRIX_SOLID_COLOR);
+}
+
+bool rgb_matrix_indicators_advanced_user(uint8_t led_min, uint8_t led_max) {
+    const uint8_t layer = get_highest_layer(layer_state | default_layer_state);
+    const uint8_t brightness = rgb_matrix_get_val();
+
+    // Clear this rendering batch, including LEDs without a matrix position.
+    for (uint8_t led = led_min; led < led_max; ++led) {
+        rgb_matrix_set_color(led, 0, 0, 0);
+    }
+    if (layer >= ARRAY_SIZE(layer_colors)) {
+        return false;
+    }
+
+    for (uint8_t row = 0; row < MATRIX_ROWS; ++row) {
+        for (uint8_t col = 0; col < MATRIX_COLS; ++col) {
+            const uint8_t led = g_led_config.matrix_co[row][col];
+            if (led == NO_LED || led < led_min || led >= led_max) {
+                continue;
+            }
+            const uint8_t color = pgm_read_byte(&layer_colors[layer][row][col]);
+            if (color >= ARRAY_SIZE(led_palette)) {
+                continue;
+            }
+            const uint8_t red   = pgm_read_byte(&led_palette[color][0]);
+            const uint8_t green = pgm_read_byte(&led_palette[color][1]);
+            const uint8_t blue  = pgm_read_byte(&led_palette[color][2]);
+            rgb_matrix_set_color(led,
+                                 (uint16_t)red * brightness / 255,
+                                 (uint16_t)green * brightness / 255,
+                                 (uint16_t)blue * brightness / 255);
+        }
+    }
+    return false;
+}
