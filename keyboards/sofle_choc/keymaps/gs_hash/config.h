@@ -25,6 +25,8 @@
 #define SPLIT_USB_DETECT
 
 #define RGB_MATRIX_SLEEP       // turn off effects when suspended
+#define RGB_MATRIX_TIMEOUT 30000 // turn off RGB after 30 seconds of inactivity
+#define SPLIT_ACTIVITY_ENABLE   // synchronize inactivity timeout between halves
 #define SPLIT_TRANSPORT_MIRROR // If LED_MATRIX_KEYPRESSES or LED_MATRIX_KEYRELEASES is enabled, you also will want to enable SPLIT_TRANSPORT_MIRROR
 // --- RGB MATRIX ---
 #define RGB_MATRIX_MAXIMUM_BRIGHTNESS 100 // limits maximum brightness of LEDs (max 255). Higher may cause the controller to crash.
