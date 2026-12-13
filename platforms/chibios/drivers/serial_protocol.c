@@ -6,6 +6,9 @@
 #include "serial.h"
 #include "serial_protocol.h"
 #include "synchronization_util.h"
+#ifdef HELIOS_DIAG_RX_LOG
+#    include "helios_rx_diag.h"
+#endif
 
 static inline bool initiate_transaction(uint8_t transaction_id);
 static inline bool react_to_transaction(void);
@@ -111,6 +114,13 @@ bool soft_serial_transaction(int index) {
  * @brief Initiate transaction to slave half.
  */
 static inline bool initiate_transaction(uint8_t transaction_id) {
+#ifdef HELIOS_DIAG_RX_LOG
+    helios_rx_diag.attempts++;
+    helios_rx_diag.id = transaction_id;
+    helios_rx_diag.expected = transaction_id ^ NUM_TOTAL_TRANSACTIONS;
+    helios_rx_diag.received_valid = 0;
+    helios_rx_diag.received = 0xFF;
+#endif
     /* Sanity check that we are actually starting a valid transaction. */
     if (unlikely(transaction_id >= NUM_TOTAL_TRANSACTIONS)) {
         serial_dprintf("SPLIT: illegal transaction id\n");
@@ -133,7 +143,19 @@ static inline bool initiate_transaction(uint8_t transaction_id) {
      *   - due to the half duplex limitations on return codes, we always have to read *something*.
      *   - without the read, write only transactions *always* succeed, even during the boot process where the slave is not ready.
      */
-    if (unlikely(!serial_transport_receive(&transaction_id_shake, sizeof(transaction_id_shake)) || (transaction_id_shake != (transaction_id ^ NUM_TOTAL_TRANSACTIONS)))) {
+    bool handshake_received = serial_transport_receive(&transaction_id_shake, sizeof(transaction_id_shake));
+#ifdef HELIOS_DIAG_RX_LOG
+    helios_rx_diag.received_valid = handshake_received;
+    helios_rx_diag.received = transaction_id_shake;
+    if (!handshake_received) {
+        helios_rx_diag.handshake_missing++;
+    } else if (transaction_id_shake != (transaction_id ^ NUM_TOTAL_TRANSACTIONS)) {
+        helios_rx_diag.handshake_bad++;
+    } else {
+        helios_rx_diag.handshake_ok++;
+    }
+#endif
+    if (unlikely(!handshake_received || (transaction_id_shake != (transaction_id ^ NUM_TOTAL_TRANSACTIONS)))) {
         serial_dprintf("SPLIT: receiving handshake failed\n");
         return false;
     }

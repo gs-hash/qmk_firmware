@@ -5,8 +5,13 @@
 #include "serial_protocol.h"
 #include "hardware/pio.h"
 #include "hardware/clocks.h"
+#include "hardware/gpio.h"
 #include "wait.h"
 #include "debug.h"
+#ifdef HELIOS_DIAG_RX_LOG
+#    include "helios_rx_diag.h"
+volatile helios_rx_diag_t helios_rx_diag;
+#endif
 
 #if !defined(MCU_RP)
 #    error PIO Driver is only available for Raspberry Pi 2040 MCUs!
@@ -15,6 +20,18 @@
 static inline bool receive_impl(uint8_t* destination, const size_t size, sysinterval_t timeout);
 static inline bool send_impl(const uint8_t* source, const size_t size);
 static inline void pio_serve_interrupt(void);
+
+#if defined(HELIOS_DIAG_TRACE)
+// Extra unconnected corner pads on Helios: GP10 = master role, GP11 = TX phase.
+static void helios_diag_trace_init(bool master) {
+    gpio_init(10);
+    gpio_put(10, master);
+    gpio_set_dir(10, GPIO_OUT);
+    gpio_init(11);
+    gpio_put(11, false);
+    gpio_set_dir(11, GPIO_OUT);
+}
+#endif
 
 #define MSG_PIO_ERROR ((msg_t)(-3))
 
@@ -122,6 +139,9 @@ void pio_serve_interrupt(void) {
 
     // IRQ 0 is set on framing or break errors by the rx state machine
     if (pio_interrupt_get(pio, 0UL)) {
+#ifdef HELIOS_DIAG_RX_LOG
+        helios_rx_diag.frame_irqs++;
+#endif
         pio_interrupt_clear(pio, 0UL);
 
         osalSysLockFromISR();
@@ -155,9 +175,21 @@ static void __no_inline_not_in_flash_func(enter_rx_state)(void) {
     wait_us(1000000U * 11U / SERIAL_USART_SPEED);
     // Disable tx state machine to not interfere with our tx pin manipulation
     pio_sm_set_enabled(pio, tx_state_machine, false);
+#if defined(HELIOS_DIAG_TRACE)
+    // Force the pad output off regardless of PIO output-enable state.
+    gpio_set_oeover(SERIAL_USART_TX_PIN, GPIO_OVERRIDE_LOW);
+    gpio_put(11, false);
+#endif
     gpio_set_drive_strength(SERIAL_USART_TX_PIN, GPIO_DRIVE_STRENGTH_2MA);
     pio_sm_set_pins_with_mask(pio, tx_state_machine, 1U << SERIAL_USART_TX_PIN, 1U << SERIAL_USART_TX_PIN);
+#if defined(HELIOS_DIAG_PASSIVE_RX)
+    // Diagnostic only: this driver inverts peripheral output-enable (see
+    // PAL_RP_IOCTRL_OEOVER_DRVINVPERI below), so true RELEASES the physical pin.
+    // Use an external pull-up to 3.3 V instead of the active 2 mA high driver.
+    pio_sm_set_consecutive_pindirs(pio, tx_state_machine, SERIAL_USART_TX_PIN, 1U, true);
+#else
     pio_sm_set_consecutive_pindirs(pio, tx_state_machine, SERIAL_USART_TX_PIN, 1U, false);
+#endif
     pio_sm_set_enabled(pio, rx_state_machine, true);
     osalSysUnlock();
 }
@@ -172,6 +204,11 @@ static void __no_inline_not_in_flash_func(leave_rx_state)(void) {
     pio_sm_set_pins_with_mask(pio, tx_state_machine, 0U, 1U << SERIAL_USART_TX_PIN);
     gpio_set_drive_strength(SERIAL_USART_TX_PIN, GPIO_DRIVE_STRENGTH_12MA);
     pio_sm_restart(pio, tx_state_machine);
+#if defined(HELIOS_DIAG_TRACE)
+    // Restore the inverted PIO output-enable used by the half-duplex TX code.
+    gpio_set_oeover(SERIAL_USART_TX_PIN, GPIO_OVERRIDE_INVERT);
+    gpio_put(11, true);
+#endif
     pio_sm_set_enabled(pio, tx_state_machine, true);
     osalSysUnlock();
 }
@@ -269,6 +306,11 @@ static inline bool receive_impl(uint8_t* destination, const size_t size, sysinte
     while (read < size) {
         msg_t msg = sync_rx(timeout);
         if (msg < MSG_OK) {
+#ifdef HELIOS_DIAG_RX_LOG
+            if (msg == MSG_TIMEOUT) {
+                helios_rx_diag.rx_timeouts++;
+            }
+#endif
             return false;
         }
         osalSysLock();
@@ -279,7 +321,12 @@ static inline bool receive_impl(uint8_t* destination, const size_t size, sysinte
             if (read >= size) {
                 break;
             }
-            *destination++ = *((uint8_t*)&pio->rxf[rx_state_machine] + 3U);
+            uint8_t byte = *((uint8_t*)&pio->rxf[rx_state_machine] + 3U);
+            *destination++ = byte;
+#ifdef HELIOS_DIAG_RX_LOG
+            helios_rx_diag.last_byte = byte;
+            helios_rx_diag.rx_bytes++;
+#endif
             read++;
         }
         osalSysUnlock();
@@ -431,6 +478,9 @@ static inline void pio_init(pin_t tx_pin, pin_t rx_pin) {
  * @brief PIO driver specific initialization function for the master side.
  */
 void serial_transport_driver_master_init(void) {
+#if defined(HELIOS_DIAG_TRACE)
+    helios_diag_trace_init(true);
+#endif
 #if defined(SERIAL_USART_FULL_DUPLEX)
     pin_t tx_pin = SERIAL_USART_TX_PIN;
     pin_t rx_pin = SERIAL_USART_RX_PIN;
@@ -450,6 +500,9 @@ void serial_transport_driver_master_init(void) {
  * @brief PIO driver specific initialization function for the slave side.
  */
 void serial_transport_driver_slave_init(void) {
+#if defined(HELIOS_DIAG_TRACE)
+    helios_diag_trace_init(false);
+#endif
 #if defined(SERIAL_USART_FULL_DUPLEX)
     pin_t tx_pin = SERIAL_USART_TX_PIN;
     pin_t rx_pin = SERIAL_USART_RX_PIN;
